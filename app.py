@@ -31,7 +31,6 @@ def init_db():
     conn = get_db()
     cur = conn.cursor()
 
-    # Settings table for Primary & Secondary Admin Credentials + Access Control
     cur.execute("""
         CREATE TABLE IF NOT EXISTS admin_settings (
             key TEXT PRIMARY KEY,
@@ -104,9 +103,14 @@ def init_db():
             payment_method TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'Confirmed',
             awb TEXT DEFAULT 'Processing Dispatch',
+            return_note TEXT DEFAULT '',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         )
     """)
+
+    order_cols = [r[1] for r in cur.execute("PRAGMA table_info(orders)").fetchall()]
+    if "return_note" not in order_cols:
+        cur.execute("ALTER TABLE orders ADD COLUMN return_note TEXT DEFAULT ''")
 
     cur.execute("""
         CREATE TABLE IF NOT EXISTS dealers (
@@ -317,9 +321,10 @@ def bootstrap():
             },
             "items": json.loads(r["items_json"]),
             "subtotal": r["subtotal"], "discount": r["discount"], "total": r["total"],
-            "payment": r["payment_method"], "status": r["status"], "awb": r["awb"]
+            "payment": r["payment_method"], "status": r["status"], "awb": r["awb"],
+            "returnNote": r["return_note"] if "return_note" in r.keys() and r["return_note"] else ""
         }
-        for r in conn.execute("SELECT * FROM orders ORDER BY created_at DESC").fetchall()
+        for r in conn.execute("SELECT * FROM orders ORDER BY order_date DESC, created_at DESC").fetchall()
     ]
     dlrs = [
         {
@@ -342,12 +347,13 @@ def create_order():
     cur.execute("""
         INSERT OR REPLACE INTO orders
         (id, order_date, customer_name, customer_phone, customer_pincode, customer_address,
-         items_json, subtotal, discount, total, payment_method, status, awb)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+         items_json, subtotal, discount, total, payment_method, status, awb, return_note)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     """, (
         data["id"], data["date"], cust["name"], cust["phone"], cust["pincode"], cust["address"],
         json.dumps(data["items"]), data["subtotal"], data["discount"], data["total"],
-        data["payment"], data.get("status", "Confirmed"), data.get("awb", "Processing Dispatch")
+        data["payment"], data.get("status", "Confirmed"), data.get("awb", "Processing Dispatch"),
+        data.get("returnNote", "")
     ))
     for item in data["items"]:
         cur.execute("UPDATE products SET stock = MAX(0, stock - ?) WHERE id = ?", (item["qty"], item["id"]))
@@ -355,12 +361,18 @@ def create_order():
     conn.close()
 
     region, diet = get_local_diet(cust["pincode"])
-    cust_msg = f"Namaste {cust['name']}! Your vaidlyf Order {data['id']} (₹{data['total']}) is Confirmed.\n\n🌿 *Local Diet Tip ({region}):* {diet}"
+    cust_msg = f"Namaste {cust['name']}! Your vaidlyf Order {data['id']} (₹{data['total']}) is Confirmed.
+
+🌿 *Local Diet Tip ({region}):* {diet}"
     owner_msg = (
-        f"🚨 NEW VAIDLYF ORDER!\n"
-        f"Order ID: {data['id']}\n"
-        f"Customer: {cust['name']} ({cust['phone']})\n"
-        f"Pincode: {cust['pincode']}\n"
+        f"🚨 NEW VAIDLYF ORDER!
+"
+        f"Order ID: {data['id']}
+"
+        f"Customer: {cust['name']} ({cust['phone']})
+"
+        f"Pincode: {cust['pincode']}
+"
         f"Amount: ₹{data['total']} ({data['payment']})"
     )
     send_whatsapp_message(cust["phone"], cust_msg)
@@ -377,10 +389,17 @@ def update_order_status(order_id):
     if not role:
         conn.close()
         return jsonify({"error": "Unauthorized"}), 403
-    if "awb" in data and data["awb"] is not None:
-        conn.execute("UPDATE orders SET status = ?, awb = ? WHERE id = ?", (data["status"], data["awb"], order_id))
-    else:
-        conn.execute("UPDATE orders SET status = ? WHERE id = ?", (data["status"], order_id))
+
+    cur = conn.cursor()
+    if "address" in data and data["address"] is not None:
+        cur.execute(
+            "UPDATE orders SET customer_address = ?, customer_pincode = ? WHERE id = ?",
+            (data["address"].strip(), str(data.get("pincode", "")).strip(), order_id)
+        )
+    cur.execute(
+        "UPDATE orders SET status = ?, awb = ?, return_note = ? WHERE id = ?",
+        (data["status"], data.get("awb", ""), data.get("returnNote", ""), order_id)
+    )
     conn.commit()
     conn.close()
     return jsonify({"status": "updated"})
@@ -395,7 +414,6 @@ def update_product(product_id):
         conn.close()
         return jsonify({"error": "Unauthorized"}), 403
 
-    # Secondary manager can update stock, photo, video, showPrice; Price change allowed only for Primary Owner
     if role == "primary":
         show_price_val = 1 if data.get("showPrice", True) else 0
         conn.execute(
@@ -416,7 +434,6 @@ def update_product(product_id):
 def update_coupon(code):
     data = request.json or {}
     conn = get_db()
-    # Only Primary Owner has command over Coupons & Discounts
     role = verify_admin_role(conn, data.get("authUser"), data.get("authPass"), require_primary=True)
     if role != "primary":
         conn.close()
@@ -438,9 +455,12 @@ def create_dealer():
     conn.commit()
     conn.close()
     owner_msg = (
-        f"🤝 NEW DEALER ENQUIRY ({d['id']})\n"
-        f"Firm: {d['business']} ({d['name']})\n"
-        f"City: {d['city']} | Phone: {d['phone']}\n"
+        f"🤝 NEW DEALER ENQUIRY ({d['id']})
+"
+        f"Firm: {d['business']} ({d['name']})
+"
+        f"City: {d['city']} | Phone: {d['phone']}
+"
         f"Bulk Qty: {d['qty']}"
     )
     send_whatsapp_message(ADMIN_WHATSAPP, owner_msg)
@@ -454,15 +474,27 @@ def export_orders_csv():
     if not role:
         conn.close()
         return jsonify({"error": "Unauthorized"}), 403
-    rows = conn.execute("SELECT * FROM orders ORDER BY created_at DESC").fetchall()
+    rows = conn.execute("SELECT * FROM orders ORDER BY order_date DESC, created_at DESC").fetchall()
     conn.close()
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["Order ID", "Date", "Customer Name", "Phone", "Pincode", "Address", "Items", "Subtotal", "Discount", "Total", "Payment", "Status", "AWB"])
+    writer.writerow([
+        "Order ID", "Date", "Customer Name", "Phone", "Pincode", "Address",
+        "Address Status", "Items", "Subtotal", "Discount", "Total", "Payment",
+        "Order Status", "AWB", "Return Note"
+    ])
     for r in rows:
         items_str = "; ".join([f"{i['name']} x{i['qty']}" for i in json.loads(r["items_json"])])
-        writer.writerow([r["id"], r["order_date"], r["customer_name"], r["customer_phone"], r["customer_pincode"], r["customer_address"], items_str, r["subtotal"], r["discount"], r["total"], r["payment_method"], r["status"], r["awb"]])
+        addr = (r["customer_address"] or "").strip()
+        pin = (r["customer_pincode"] or "").strip()
+        addr_flag = "MISSING/INCOMPLETE" if (len(addr) < 10 or len(pin) != 6 or not pin.isdigit()) else "OK"
+        ret_note = r["return_note"] if "return_note" in r.keys() and r["return_note"] else ""
+        writer.writerow([
+            r["id"], r["order_date"], r["customer_name"], r["customer_phone"],
+            pin, addr, addr_flag, items_str, r["subtotal"], r["discount"],
+            r["total"], r["payment_method"], r["status"], r["awb"], ret_note
+        ])
 
     return Response(
         output.getvalue(),
