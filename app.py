@@ -15,6 +15,8 @@ DB_PATH = os.environ.get("VAIDLYF_DB_PATH", "vaidlyf.db")
 # Primary Owner Credentials (Full Command)
 PRIMARY_USER = os.environ.get("PRIMARY_ADMIN_USER", "owner")
 PRIMARY_PASS = os.environ.get("ADMIN_PIN", "1234")
+# Master Recovery Key for Forgot Username/Password
+MASTER_RECOVERY_KEY = os.environ.get("MASTER_RECOVERY_KEY", "VAIDLYF-MASTER-2026")
 
 ADMIN_WHATSAPP = os.environ.get("ADMIN_WHATSAPP", "919876543210")
 WATI_API_URL = os.environ.get("WATI_API_URL", "")
@@ -188,7 +190,7 @@ def verify_admin_role(conn, username, password, require_primary=False):
     u = str(username or "").strip()
     p = str(password or "").strip()
 
-    if u == s.get("primary_user") and p == s.get("primary_pass"):
+    if (u == s.get("primary_user") and p == s.get("primary_pass")) or (u == PRIMARY_USER and p == PRIMARY_PASS):
         return "primary"
     if not require_primary and s.get("secondary_active") == "1":
         if u == s.get("secondary_user") and p == s.get("secondary_pass"):
@@ -227,7 +229,7 @@ def home():
     return render_template("index.html")
 
 
-# ==================== ADMIN LOGIN & ROLE SETTINGS APIs ====================
+# ==================== ADMIN LOGIN, RECOVERY & ROLE SETTINGS APIs ====================
 @app.route("/api/admin/login", methods=["POST"])
 def admin_login():
     data = request.json or {}
@@ -250,6 +252,38 @@ def admin_login():
     return jsonify(res)
 
 
+@app.route("/api/admin/recover", methods=["POST"])
+def recover_admin():
+    data = request.json or {}
+    key = str(data.get("recoveryKey") or "").strip()
+    new_user = str(data.get("newUser") or "").strip()
+    new_pass = str(data.get("newPass") or "").strip()
+
+    if key != MASTER_RECOVERY_KEY:
+        return jsonify({"error": "गलत Master Recovery Key!"}), 403
+    if not new_user or not new_pass:
+        return jsonify({"error": "नया Username और Password दोनों भरें।"}), 400
+
+    conn = get_db()
+    cur = conn.cursor()
+    cur.execute("INSERT OR REPLACE INTO admin_settings (key, value) VALUES ('primary_user', ?)", (new_user,))
+    cur.execute("INSERT OR REPLACE INTO admin_settings (key, value) VALUES ('primary_pass', ?)", (new_pass,))
+    conn.commit()
+    s = get_settings_dict(conn)
+    conn.close()
+
+    return jsonify({
+        "status": "recovered",
+        "settings": {
+            "primaryUser": s.get("primary_user"),
+            "primaryPass": s.get("primary_pass"),
+            "secondaryUser": s.get("secondary_user"),
+            "secondaryPass": s.get("secondary_pass"),
+            "secondaryActive": s.get("secondary_active") == "1"
+        }
+    })
+
+
 @app.route("/api/admin/settings", methods=["PUT"])
 def update_admin_settings():
     data = request.json or {}
@@ -261,15 +295,15 @@ def update_admin_settings():
 
     cur = conn.cursor()
     if data.get("primaryUser"):
-        cur.execute("UPDATE admin_settings SET value = ? WHERE key = 'primary_user'", (data["primaryUser"].strip(),))
+        cur.execute("INSERT OR REPLACE INTO admin_settings (key, value) VALUES ('primary_user', ?)", (data["primaryUser"].strip(),))
     if data.get("primaryPass"):
-        cur.execute("UPDATE admin_settings SET value = ? WHERE key = 'primary_pass'", (data["primaryPass"].strip(),))
+        cur.execute("INSERT OR REPLACE INTO admin_settings (key, value) VALUES ('primary_pass', ?)", (data["primaryPass"].strip(),))
     if "secondaryUser" in data and data["secondaryUser"].strip():
-        cur.execute("UPDATE admin_settings SET value = ? WHERE key = 'secondary_user'", (data["secondaryUser"].strip(),))
+        cur.execute("INSERT OR REPLACE INTO admin_settings (key, value) VALUES ('secondary_user', ?)", (data["secondaryUser"].strip(),))
     if "secondaryPass" in data and data["secondaryPass"].strip():
-        cur.execute("UPDATE admin_settings SET value = ? WHERE key = 'secondary_pass'", (data["secondaryPass"].strip(),))
+        cur.execute("INSERT OR REPLACE INTO admin_settings (key, value) VALUES ('secondary_pass', ?)", (data["secondaryPass"].strip(),))
     if "secondaryActive" in data:
-        cur.execute("UPDATE admin_settings SET value = ? WHERE key = 'secondary_active'", ("1" if data["secondaryActive"] else "0",))
+        cur.execute("INSERT OR REPLACE INTO admin_settings (key, value) VALUES ('secondary_active', ?)", ("1" if data["secondaryActive"] else "0",))
 
     conn.commit()
     s = get_settings_dict(conn)
