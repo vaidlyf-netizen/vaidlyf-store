@@ -361,18 +361,12 @@ def create_order():
     conn.close()
 
     region, diet = get_local_diet(cust["pincode"])
-    cust_msg = f"Namaste {cust['name']}! Your vaidlyf Order {data['id']} (₹{data['total']}) is Confirmed.
-
-🌿 *Local Diet Tip ({region}):* {diet}"
+    cust_msg = f"Namaste {cust['name']}! Your vaidlyf Order {data['id']} (₹{data['total']}) is Confirmed.\n\n🌿 *Local Diet Tip ({region}):* {diet}"
     owner_msg = (
-        f"🚨 NEW VAIDLYF ORDER!
-"
-        f"Order ID: {data['id']}
-"
-        f"Customer: {cust['name']} ({cust['phone']})
-"
-        f"Pincode: {cust['pincode']}
-"
+        f"🚨 NEW VAIDLYF ORDER!\n"
+        f"Order ID: {data['id']}\n"
+        f"Customer: {cust['name']} ({cust['phone']})\n"
+        f"Pincode: {cust['pincode']}\n"
         f"Amount: ₹{data['total']} ({data['payment']})"
     )
     send_whatsapp_message(cust["phone"], cust_msg)
@@ -455,12 +449,9 @@ def create_dealer():
     conn.commit()
     conn.close()
     owner_msg = (
-        f"🤝 NEW DEALER ENQUIRY ({d['id']})
-"
-        f"Firm: {d['business']} ({d['name']})
-"
-        f"City: {d['city']} | Phone: {d['phone']}
-"
+        f"🤝 NEW DEALER ENQUIRY ({d['id']})\n"
+        f"Firm: {d['business']} ({d['name']})\n"
+        f"City: {d['city']} | Phone: {d['phone']}\n"
         f"Bulk Qty: {d['qty']}"
     )
     send_whatsapp_message(ADMIN_WHATSAPP, owner_msg)
