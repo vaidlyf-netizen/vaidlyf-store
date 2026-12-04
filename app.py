@@ -355,14 +355,14 @@ def create_order():
     conn.close()
 
     region, diet = get_local_diet(cust["pincode"])
-    cust_msg = f"Namaste {cust['name']}! Your vaidlyf Order {data['id']} (₹{data['total']}) is Confirmed.
-
-🌿 *Local Diet Tip ({region}):* {diet}"
-    owner_msg = f"🚨 NEW VAIDLYF ORDER!
-Order ID: {data['id']}
-Customer: {cust['name']} ({cust['phone']})
-Pincode: {cust['pincode']}
-Amount: ₹{data['total']} ({data['payment']})"
+    cust_msg = f"Namaste {cust['name']}! Your vaidlyf Order {data['id']} (₹{data['total']}) is Confirmed.\n\n🌿 *Local Diet Tip ({region}):* {diet}"
+    owner_msg = (
+        f"🚨 NEW VAIDLYF ORDER!\n"
+        f"Order ID: {data['id']}\n"
+        f"Customer: {cust['name']} ({cust['phone']})\n"
+        f"Pincode: {cust['pincode']}\n"
+        f"Amount: ₹{data['total']} ({data['payment']})"
+    )
     send_whatsapp_message(cust["phone"], cust_msg)
     send_whatsapp_message(ADMIN_WHATSAPP, owner_msg)
 
@@ -437,10 +437,12 @@ def create_dealer():
     """, (d["id"], d["date"], d["name"], d["business"], d["phone"], d["city"], d.get("gst", "N/A"), d["qty"]))
     conn.commit()
     conn.close()
-    owner_msg = f"🤝 NEW DEALER ENQUIRY ({d['id']})
-Firm: {d['business']} ({d['name']})
-City: {d['city']} | Phone: {d['phone']}
-Bulk Qty: {d['qty']}"
+    owner_msg = (
+        f"🤝 NEW DEALER ENQUIRY ({d['id']})\n"
+        f"Firm: {d['business']} ({d['name']})\n"
+        f"City: {d['city']} | Phone: {d['phone']}\n"
+        f"Bulk Qty: {d['qty']}"
+    )
     send_whatsapp_message(ADMIN_WHATSAPP, owner_msg)
     return jsonify({"status": "saved"})
 
